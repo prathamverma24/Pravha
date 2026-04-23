@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Circle, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -59,6 +59,54 @@ interface AdminGISProps {
   onBack?: () => void;
 }
 
+// Safe Map Wrapper to handle initialization issues
+const SafeMapContainer: React.FC<{
+  center: [number, number];
+  zoom: number;
+  style: React.CSSProperties;
+  children: React.ReactNode;
+  mapKey: number;
+  onMapReady?: () => void;
+}> = ({ center, zoom, style, children, mapKey, onMapReady }) => {
+  const [mapInitialized, setMapInitialized] = useState(false);
+
+  useEffect(() => {
+    // Small delay to ensure DOM is ready
+    const timer = setTimeout(() => {
+      setMapInitialized(true);
+      onMapReady?.();
+    }, 100);
+
+    return () => clearTimeout(timer);
+  }, [mapKey, onMapReady]);
+
+  if (!mapInitialized) {
+    return (
+      <div style={{ ...style, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#f3f4f6' }}>
+        <div style={{ textAlign: 'center' }}>
+          <div style={{ fontSize: '24px', marginBottom: '10px' }}>🗺️</div>
+          <div style={{ color: '#6b7280', fontSize: '16px' }}>Loading Map...</div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <MapContainer
+      key={`map-${mapKey}`}
+      center={center}
+      zoom={zoom}
+      style={style}
+      whenReady={() => {
+        console.log('✅ AdminGIS Map container initialized successfully');
+        onMapReady?.();
+      }}
+    >
+      {children}
+    </MapContainer>
+  );
+};
+
 const AdminGIS: React.FC<AdminGISProps> = ({ user, onBack }) => {
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [sosRequests, setSosRequests] = useState<SOSRequest[]>([]);
@@ -93,6 +141,7 @@ const AdminGIS: React.FC<AdminGISProps> = ({ user, onBack }) => {
   const [mapReady, setMapReady] = useState(false);
   const [isNavigating, setIsNavigating] = useState(false);
   const [forceMapUpdate, setForceMapUpdate] = useState(false);
+  const [mapKey, setMapKey] = useState(0); // Add key to force remount when needed
   
 
   // Generate random coordinates around Delhi for demo purposes
@@ -1396,13 +1445,18 @@ const AdminGIS: React.FC<AdminGISProps> = ({ user, onBack }) => {
           </button>
         </div>
       ) : (
-        <MapContainer
+        <SafeMapContainer
+          mapKey={mapKey}
           center={mapCenter}
           zoom={13}
           style={{ height: '100%', width: '100%' }}
-          whenReady={() => {
-            console.log('Map is ready');
+          onMapReady={() => {
+            console.log('🗺️ AdminGIS Map ready!');
             setMapReady(true);
+            // Map is ready, reset key if needed
+            if (mapKey !== 0) {
+              setMapKey(0);
+            }
           }}
         >
         <MapController center={mapCenter} forceUpdate={forceMapUpdate} />
@@ -1702,7 +1756,7 @@ const AdminGIS: React.FC<AdminGISProps> = ({ user, onBack }) => {
             </Popup>
           </Marker>
         ))}
-        </MapContainer>
+        </SafeMapContainer>
       )}
 
       {/* Legend */}

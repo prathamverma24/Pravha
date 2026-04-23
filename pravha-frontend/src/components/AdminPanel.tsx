@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import './AdminPanel.css';
 import { useTranslation } from '../contexts/TranslationContext';
 import { getTranslatedText } from '../utils/translations';
+import LanguageSelector from './LanguageSelector';
 import AdminGIS from './AdminGIS';
 
 interface AdminStats {
@@ -1832,6 +1833,7 @@ const AdminPanel = ({ user, onBack }: {
           </div>
         </div>
         <div className="header-controls">
+          <LanguageSelector className="navbar-language-selector" />
           <div className="current-time">
             <div className="time-display">
               {currentTime.toLocaleTimeString()}

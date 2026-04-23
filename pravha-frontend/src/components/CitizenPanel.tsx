@@ -4,6 +4,7 @@ import { useTranslation } from '../contexts/TranslationContext';
 import { getTranslatedText } from '../utils/translations';
 import CitizenGIS from './CitizenGIS';
 import WeatherWidget from './WeatherWidget';
+import LanguageSelector from './LanguageSelector';
 import SkeletonLoader from './SkeletonLoader';
 
 interface LocationData {
@@ -975,6 +976,7 @@ const CitizenPanel = ({ user, onBack }: {
               </div>
             ))}
           </div>
+          <LanguageSelector className="navbar-language-selector" />
           <div className="current-time">
             <div className="time-display">
               {currentTime.toLocaleTimeString()}

@@ -4,7 +4,7 @@ Email Configuration for Pravha Alert System
 
 # Gmail SMTP Configuration
 GMAIL_CONFIG = {
-    "sender_email": "kunalchandra25007@gmail.com",  # Your Gmail address
+    "sender_email": "vaadi6226@gmail.com",  # Your Gmail address
     "sender_password": "mrwuxiitzxskzfdo",  # Your Gmail App Password (spaces removed)
     "smtp_server": "smtp.gmail.com",
     "smtp_port": 587

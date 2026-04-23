@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Circle, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -250,6 +250,54 @@ const MapController: React.FC<{ center: [number, number]; onLocationSelect?: (lo
   return null;
 };
 
+// Safe Map Wrapper to handle initialization issues
+const SafeMapContainer: React.FC<{
+  center: [number, number];
+  zoom: number;
+  style: React.CSSProperties;
+  children: React.ReactNode;
+  mapKey: number;
+  onMapReady?: () => void;
+}> = ({ center, zoom, style, children, mapKey, onMapReady }) => {
+  const [mapInitialized, setMapInitialized] = useState(false);
+
+  useEffect(() => {
+    // Small delay to ensure DOM is ready
+    const timer = setTimeout(() => {
+      setMapInitialized(true);
+      onMapReady?.();
+    }, 100);
+
+    return () => clearTimeout(timer);
+  }, [mapKey, onMapReady]);
+
+  if (!mapInitialized) {
+    return (
+      <div style={{ ...style, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#f3f4f6' }}>
+        <div style={{ textAlign: 'center' }}>
+          <div style={{ fontSize: '24px', marginBottom: '10px' }}>🗺️</div>
+          <div style={{ color: '#6b7280', fontSize: '16px' }}>Loading Map...</div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <MapContainer
+      key={`map-${mapKey}`}
+      center={center}
+      zoom={zoom}
+      style={style}
+      whenReady={() => {
+        console.log('✅ Map container initialized successfully');
+        onMapReady?.();
+      }}
+    >
+      {children}
+    </MapContainer>
+  );
+};
+
 const GISMapping: React.FC<GISMappingProps> = ({ onLocationSelect, onBack, predictionLocation, prediction, user }) => {
   const [floodRiskZones, setFloodRiskZones] = useState<FloodRiskZone[]>([]);
   const [sensorData, setSensorData] = useState<SensorData[]>([]);
@@ -259,6 +307,21 @@ const GISMapping: React.FC<GISMappingProps> = ({ onLocationSelect, onBack, predi
   const [showSendAlert, setShowSendAlert] = useState(false);
   const [alertMessage, setAlertMessage] = useState('');
   const [isSendingAlert, setIsSendingAlert] = useState(false);
+  const [mapKey, setMapKey] = useState(0); // Add key to force remount when needed
+
+  // Cleanup effect to prevent map container conflicts
+  useEffect(() => {
+    return () => {
+      // Clean up any existing map instances
+      const mapContainers = document.querySelectorAll('.leaflet-container');
+      mapContainers.forEach(container => {
+        const leafletContainer = container as any;
+        if (leafletContainer._leaflet_id) {
+          leafletContainer._leaflet_id = null;
+        }
+      });
+    };
+  }, []);
 
   // Auto-center map on prediction location when prediction is made
   useEffect(() => {
@@ -645,10 +708,18 @@ const GISMapping: React.FC<GISMappingProps> = ({ onLocationSelect, onBack, predi
         </button>
       )}
 
-      <MapContainer
+      <SafeMapContainer
+        mapKey={mapKey}
         center={mapCenter}
         zoom={13}
         style={{ height: '100%', width: '100%' }}
+        onMapReady={() => {
+          console.log('🗺️ Map ready!');
+          // Map is ready, reset key if needed
+          if (mapKey !== 0) {
+            setMapKey(0);
+          }
+        }}
       >
         <MapController center={mapCenter} onLocationSelect={onLocationSelect} />
         <TileLayer
@@ -1249,7 +1320,7 @@ ${prediction.probability > zone.probability ? '⚠️ Risk has INCREASED' :
             </Popup>
           </Marker>
         )}
-      </MapContainer>
+      </SafeMapContainer>
 
       {/* Legend */}
       <FloodRiskLegend user={user} />

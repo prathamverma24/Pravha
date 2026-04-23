@@ -418,7 +418,6 @@ function App() {
 const AppWithTranslation: React.FC = () => {
   return (
     <TranslationProvider apiKey={getSurvamApiKey()}>
-      <LanguageSelector />
       <App />
     </TranslationProvider>
   );

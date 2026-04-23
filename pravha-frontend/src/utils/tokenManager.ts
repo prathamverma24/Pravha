@@ -63,6 +63,16 @@ export class TokenManager {
   // Check if token is expired
   static isTokenExpired(token: string | null): boolean {
     if (!token) return true;
+    
+    // Check if it's a mock test token
+    if (token.startsWith('test-')) {
+      const expiryStr = localStorage.getItem(this.TOKEN_EXPIRY_TIME_KEY);
+      if (expiryStr) {
+        return parseInt(expiryStr, 10) < Date.now() / 1000;
+      }
+      return false;
+    }
+
     const decoded = decodeJWT(token);
     if (!decoded) return true;
     const currentTime = Date.now() / 1000;
@@ -73,6 +83,16 @@ export class TokenManager {
   static isAccessTokenExpiringSoon(): boolean {
     const accessToken = this.getAccessToken();
     if (!accessToken) return true;
+    
+    // Check if it's a mock test token
+    if (accessToken.startsWith('test-')) {
+      const expiryStr = localStorage.getItem(this.TOKEN_EXPIRY_TIME_KEY);
+      if (expiryStr) {
+        return parseInt(expiryStr, 10) - (Date.now() / 1000) < 300;
+      }
+      return false;
+    }
+
     const decoded = decodeJWT(accessToken);
     if (!decoded) return true;
     const currentTime = Date.now() / 1000;

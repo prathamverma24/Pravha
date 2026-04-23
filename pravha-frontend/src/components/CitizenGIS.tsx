@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Circle, useMap, Polyline } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -49,6 +49,163 @@ interface CitizenGISProps {
   onBack?: () => void;
 }
 
+// Safe Map Wrapper to handle initialization issues
+const SafeMapContainer: React.FC<{
+  center: [number, number];
+  zoom: number;
+  style: React.CSSProperties;
+  children: React.ReactNode;
+  mapKey: number;
+  onMapReady?: () => void;
+}> = ({ center, zoom, style, children, mapKey, onMapReady }) => {
+  const [mapInitialized, setMapInitialized] = useState(false);
+
+  useEffect(() => {
+    // Small delay to ensure DOM is ready
+    const timer = setTimeout(() => {
+      setMapInitialized(true);
+      onMapReady?.();
+    }, 100);
+
+    return () => clearTimeout(timer);
+  }, [mapKey, onMapReady]);
+
+  if (!mapInitialized) {
+    return (
+      <div style={{ ...style, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#f3f4f6' }}>
+        <div style={{ textAlign: 'center' }}>
+          <div style={{ fontSize: '24px', marginBottom: '10px' }}>🗺️</div>
+          <div style={{ color: '#6b7280', fontSize: '16px' }}>Loading Map...</div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <MapContainer
+      key={`map-${mapKey}`}
+      center={center}
+      zoom={zoom}
+      style={style}
+      whenReady={() => {
+        console.log('✅ CitizenGIS Map container initialized successfully');
+        onMapReady?.();
+      }}
+    >
+      {children}
+    </MapContainer>
+  );
+};
+
+// Extracted MapController outside to prevent unmounting/remounting on parent state changes
+const MapController: React.FC<{ center: [number, number], forceUpdate?: boolean, setMapZoom: (zoom: number) => void }> = ({ center, forceUpdate = false, setMapZoom }) => {
+  const map = useMap();
+  const [isUserInteracting, setIsUserInteracting] = useState(false);
+  const [lastCenter, setLastCenter] = useState<[number, number] | null>(null);
+  const [shouldUpdate, setShouldUpdate] = useState(true);
+  const [userZoomLevel, setUserZoomLevel] = useState<number | null>(null);
+  const [hasUserZoomed, setHasUserZoomed] = useState(false);
+  
+  useEffect(() => {
+    // Force update when explicitly requested (e.g., clicking on alerts/shelters)
+    if (forceUpdate) {
+      const zoomLevel = hasUserZoomed ? map.getZoom() : (userZoomLevel || 15);
+      map.setView(center, zoomLevel, {
+        animate: true,
+        duration: 0.4,
+        easeLinearity: 0.25
+      });
+      setLastCenter(center);
+      setShouldUpdate(false);
+      return;
+    }
+    
+    // Only update map center if user is not manually interacting and we should update
+    if (!isUserInteracting && shouldUpdate && lastCenter && 
+        (Math.abs(center[0] - lastCenter[0]) > 0.001 || Math.abs(center[1] - lastCenter[1]) > 0.001)) {
+      // Always preserve user's current zoom level
+      const currentZoom = map.getZoom();
+      map.setView(center, currentZoom, {
+        animate: true,
+        duration: 0.4,
+        easeLinearity: 0.25
+      });
+      setLastCenter(center);
+      setShouldUpdate(false);
+    } else if (!lastCenter) {
+      // Initial center setting
+      map.setView(center, 5, {
+        animate: true,
+        duration: 0.4,
+        easeLinearity: 0.25
+      });
+      setLastCenter(center);
+      setShouldUpdate(false);
+    }
+  }, [map, center, isUserInteracting, lastCenter, shouldUpdate, forceUpdate, userZoomLevel, hasUserZoomed]);
+  
+  useEffect(() => {
+    // Track user interactions
+    let interactionTimeout: NodeJS.Timeout;
+    
+    const handleInteractionStart = () => {
+      setIsUserInteracting(true);
+      setHasUserZoomed(true); // Mark that user is interacting
+      clearTimeout(interactionTimeout);
+    };
+    
+    const handleInteractionEnd = () => {
+      // Add a longer delay before allowing programmatic updates
+      interactionTimeout = setTimeout(() => {
+        setIsUserInteracting(false);
+        // Only re-enable updates if user hasn't manually zoomed
+        if (!hasUserZoomed) {
+          setShouldUpdate(true);
+        }
+      }, 5000); // Increased to 5 seconds to give users more time
+    };
+
+    const handleZoomEnd = () => {
+      // Store user's zoom level when they zoom
+      const currentZoom = map.getZoom();
+      setUserZoomLevel(currentZoom);
+      setMapZoom(currentZoom); // Update global zoom state for clustering
+      setHasUserZoomed(true); // Mark that user has manually zoomed
+      // Don't immediately end interaction after zoom - let user continue
+      interactionTimeout = setTimeout(() => {
+        setIsUserInteracting(false);
+        // Don't re-enable updates after user zoom - respect their zoom level
+      }, 3000); // 3 second delay after zoom
+    };
+    
+    // Track all possible user interactions
+    map.on('zoomstart', handleInteractionStart);
+    map.on('zoomend', handleZoomEnd);
+    map.on('dragstart', handleInteractionStart);
+    map.on('dragend', handleInteractionEnd);
+    map.on('moveend', handleInteractionEnd);
+    map.on('click', handleInteractionStart);
+    map.on('dblclick', handleInteractionStart);
+    map.on('mousedown', handleInteractionStart);
+    map.on('mouseup', handleInteractionEnd);
+    
+    return () => {
+      clearTimeout(interactionTimeout);
+      map.off('zoomstart', handleInteractionStart);
+      map.off('zoomend', handleZoomEnd);
+      map.off('dragstart', handleInteractionStart);
+      map.off('dragend', handleInteractionEnd);
+      map.off('moveend', handleInteractionEnd);
+      map.off('click', handleInteractionStart);
+      map.off('dblclick', handleInteractionStart);
+      map.off('mousedown', handleInteractionStart);
+      map.off('mouseup', handleInteractionEnd);
+    };
+  }, [map, hasUserZoomed, setMapZoom]);
+  
+  return null;
+};
+
 const CitizenGIS: React.FC<CitizenGISProps> = ({ user, onBack }) => {
   console.log('CitizenGIS component rendering, user:', user);
   const [alerts, setAlerts] = useState<Alert[]>([]);
@@ -98,12 +255,28 @@ const CitizenGIS: React.FC<CitizenGISProps> = ({ user, onBack }) => {
   const [mapCenter, setMapCenter] = useState<[number, number]>([28.6139, 77.2090]); // Delhi center
   const [mapError, setMapError] = useState<string | null>(null);
   const [mapReady] = useState(true);
+  const [mapKey, setMapKey] = useState(0); // Add key to force remount when needed
   const [isNavigating, setIsNavigating] = useState(false);
   const [forceMapUpdate, setForceMapUpdate] = useState(false);
-  const [mapZoom, setMapZoom] = useState(13);
+  const [mapZoom, setMapZoom] = useState(5);
   const [alertScrollOffset, setAlertScrollOffset] = useState(0);
   const [alertItemsPerView] = useState(6);
   
+  // Cleanup effect to prevent map container conflicts
+  useEffect(() => {
+    const cleanupMap = () => {
+      const mapContainers = document.querySelectorAll('.leaflet-container');
+      mapContainers.forEach(container => {
+        const leafletContainer = container as any;
+        if (leafletContainer._leaflet_id) {
+          leafletContainer._leaflet_id = null;
+        }
+      });
+    };
+    cleanupMap();
+    return cleanupMap;
+  }, []);
+
   // Debouncing refs to prevent rapid updates
   const alertClickTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const shelterClickTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -530,113 +703,7 @@ const CitizenGIS: React.FC<CitizenGISProps> = ({ user, onBack }) => {
     }, 100); // 100ms debounce delay
   };
 
-  const MapController: React.FC<{ center: [number, number], forceUpdate?: boolean }> = ({ center, forceUpdate = false }) => {
-    const map = useMap();
-    const [isUserInteracting, setIsUserInteracting] = useState(false);
-    const [lastCenter, setLastCenter] = useState<[number, number] | null>(null);
-    const [shouldUpdate, setShouldUpdate] = useState(true);
-    const [userZoomLevel, setUserZoomLevel] = useState<number | null>(null);
-    const [hasUserZoomed, setHasUserZoomed] = useState(false);
-    
-    useEffect(() => {
-      // Force update when explicitly requested (e.g., clicking on alerts/shelters)
-      if (forceUpdate) {
-        const zoomLevel = hasUserZoomed ? map.getZoom() : (userZoomLevel || 15);
-        map.setView(center, zoomLevel, {
-          animate: true,
-          duration: 0.4,
-          easeLinearity: 0.25
-        });
-        setLastCenter(center);
-        setShouldUpdate(false);
-        return;
-      }
-      
-      // Only update map center if user is not manually interacting and we should update
-      if (!isUserInteracting && shouldUpdate && lastCenter && 
-          (Math.abs(center[0] - lastCenter[0]) > 0.001 || Math.abs(center[1] - lastCenter[1]) > 0.001)) {
-        // Always preserve user's current zoom level
-        const currentZoom = map.getZoom();
-        map.setView(center, currentZoom, {
-          animate: true,
-          duration: 0.4,
-          easeLinearity: 0.25
-        });
-        setLastCenter(center);
-        setShouldUpdate(false);
-      } else if (!lastCenter) {
-        // Initial center setting
-        map.setView(center, 13, {
-          animate: true,
-          duration: 0.4,
-          easeLinearity: 0.25
-        });
-        setLastCenter(center);
-        setShouldUpdate(false);
-      }
-    }, [map, center, isUserInteracting, lastCenter, shouldUpdate, forceUpdate, userZoomLevel, hasUserZoomed]);
-    
-    useEffect(() => {
-      // Track user interactions
-      let interactionTimeout: NodeJS.Timeout;
-      
-      const handleInteractionStart = () => {
-        setIsUserInteracting(true);
-        setHasUserZoomed(true); // Mark that user is interacting
-        clearTimeout(interactionTimeout);
-      };
-      
-      const handleInteractionEnd = () => {
-        // Add a longer delay before allowing programmatic updates
-        interactionTimeout = setTimeout(() => {
-          setIsUserInteracting(false);
-          // Only re-enable updates if user hasn't manually zoomed
-          if (!hasUserZoomed) {
-            setShouldUpdate(true);
-          }
-        }, 5000); // Increased to 5 seconds to give users more time
-      };
 
-      const handleZoomEnd = () => {
-        // Store user's zoom level when they zoom
-        const currentZoom = map.getZoom();
-        setUserZoomLevel(currentZoom);
-        setMapZoom(currentZoom); // Update global zoom state for clustering
-        setHasUserZoomed(true); // Mark that user has manually zoomed
-        // Don't immediately end interaction after zoom - let user continue
-        interactionTimeout = setTimeout(() => {
-          setIsUserInteracting(false);
-          // Don't re-enable updates after user zoom - respect their zoom level
-        }, 3000); // 3 second delay after zoom
-      };
-      
-      // Track all possible user interactions
-      map.on('zoomstart', handleInteractionStart);
-      map.on('zoomend', handleZoomEnd);
-      map.on('dragstart', handleInteractionStart);
-      map.on('dragend', handleInteractionEnd);
-      map.on('moveend', handleInteractionEnd);
-      map.on('click', handleInteractionStart);
-      map.on('dblclick', handleInteractionStart);
-      map.on('mousedown', handleInteractionStart);
-      map.on('mouseup', handleInteractionEnd);
-      
-      return () => {
-        clearTimeout(interactionTimeout);
-        map.off('zoomstart', handleInteractionStart);
-        map.off('zoomend', handleZoomEnd);
-        map.off('dragstart', handleInteractionStart);
-        map.off('dragend', handleInteractionEnd);
-        map.off('moveend', handleInteractionEnd);
-        map.off('click', handleInteractionStart);
-        map.off('dblclick', handleInteractionStart);
-        map.off('mousedown', handleInteractionStart);
-        map.off('mouseup', handleInteractionEnd);
-      };
-    }, [map, hasUserZoomed]);
-    
-    return null;
-  };
 
   console.log('CitizenGIS render - mapError:', mapError, 'loading:', loading, 'mapReady:', mapReady);
   console.log('CitizenGIS - MapContainer should be rendering now');
@@ -954,15 +1021,20 @@ const CitizenGIS: React.FC<CitizenGISProps> = ({ user, onBack }) => {
           }}>
             Debug: Map should be visible
           </div>
-          <MapContainer
+          <SafeMapContainer
+            mapKey={mapKey}
             center={mapCenter}
-            zoom={13}
+            zoom={5}
             style={{ height: '100vh', width: '100%' }}
-            whenReady={() => {
-              console.log('Map is ready');
+            onMapReady={() => {
+              console.log('🗺️ CitizenGIS Map ready!');
+              // Map is ready, reset key if needed
+              if (mapKey !== 0) {
+                setMapKey(0);
+              }
             }}
           >
-            <MapController center={mapCenter} forceUpdate={forceMapUpdate} />
+            <MapController center={mapCenter} forceUpdate={forceMapUpdate} setMapZoom={setMapZoom} />
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -1007,7 +1079,7 @@ const CitizenGIS: React.FC<CitizenGISProps> = ({ user, onBack }) => {
           <Circle
             key={alert.id}
             center={alert.coordinates}
-            radius={800} // Reduced radius for better performance
+            radius={25000} // Increased radius so critical zones are visible at lower zoom levels
             pathOptions={{
               color: getAlertColor(alert.severity || alert.risk_level),
               fillColor: getAlertColor(alert.severity || alert.risk_level),
@@ -1070,7 +1142,7 @@ const CitizenGIS: React.FC<CitizenGISProps> = ({ user, onBack }) => {
             icon={L.divIcon({
               html: `
                 <div style="
-                  background: ${getAlertColor(alert.risk_level)};
+                  background: ${getAlertColor(alert.severity || alert.risk_level)};
                   width: 30px;
                   height: 30px;
                   border-radius: 50%;
@@ -1080,8 +1152,8 @@ const CitizenGIS: React.FC<CitizenGISProps> = ({ user, onBack }) => {
                   justify-content: center;
                   font-size: 16px;
                   box-shadow: 0 2px 8px rgba(0,0,0,0.3);
-                  animation: ${alert.risk_level === 'CRITICAL' ? 'pulse 1s infinite' : 'none'};
-                ">${getAlertIcon(alert.risk_level)}</div>
+                  animation: ${(alert.severity || alert.risk_level) === 'CRITICAL' ? 'pulse 1s infinite' : 'none'};
+                ">${getAlertIcon(alert.severity || alert.risk_level)}</div>
               `,
               className: 'alert-marker',
               iconSize: [30, 30],
@@ -1095,7 +1167,7 @@ const CitizenGIS: React.FC<CitizenGISProps> = ({ user, onBack }) => {
                     {getAlertIcon(alert.severity || alert.risk_level)}
                   </span>
                   <div>
-                    <h3 style={{ margin: '0', color: getAlertColor(alert.risk_level) }}>
+                    <h3 style={{ margin: '0', color: getAlertColor(alert.severity || alert.risk_level) }}>
                       {alert.title}
                     </h3>
                     <span style={{
@@ -1257,7 +1329,7 @@ const CitizenGIS: React.FC<CitizenGISProps> = ({ user, onBack }) => {
             }}
           />
         )}
-        </MapContainer>
+      </SafeMapContainer>
         </>
       )}
 
